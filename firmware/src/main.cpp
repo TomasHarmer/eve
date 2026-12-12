@@ -21,6 +21,8 @@
  *     'M'  three or more taps           (len 1: uint8 tap count)
  *          host: 3 = open the window picker; while it's open, the next
  *          taps (T = 1, N = 2, M = count) pick that window
+ *     'R'  answer to 'U'                (len 5: uint8 esp_reset_reason,
+ *          uint32 ms since boot). Tells a restart from a dropped link.
  *     'C'  audio, IMA-ADPCM compressed (BLE only; USB sends 'D'):
  *          int16 predictor, uint8 step index, uint16 sample count, then
  *          4-bit codes, low nibble first. Each block decodes on its own.
@@ -36,6 +38,7 @@
  * Host -> device (single bytes, drive the button light):
  *   'B' busy/transcribing (amber)   'K' done (green flash)
  *   'X' error (red flash)           'I' idle
+ *   'U' ask for uptime and the last reset reason: answered with 'R'
  *   'P' heartbeat, sent every second by the host app. While they keep
  *       coming, the idle light pulses softly in eve blue: "connected".
  *   '?' identify: the device answers with an 'H' packet. The host uses this
@@ -340,6 +343,14 @@ static void readHost() {
     while ((c = nextHostByte()) >= 0) {
         lastHostMs = millis();
         if (c == 'P') continue;                     // heartbeat: only keeps the pulse going
+        if (c == 'U') {                             // why and when did you last start?
+            uint8_t r[5];
+            uint32_t up = millis();
+            r[0] = (uint8_t)esp_reset_reason();
+            memcpy(r + 1, &up, 4);
+            sendPacket('R', r, sizeof(r));
+            continue;
+        }
         if (c == '?') {                             // "who are you?" from the host
             sendPacket('H', (const uint8_t*)"eve", 3);
             continue;

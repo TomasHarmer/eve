@@ -43,7 +43,11 @@ BYTES_PER_SEC = SAMPLE_RATE * 2
 MAGIC = b"\xa5\x5a"
 ESPRESSIF_VID = 0x303A
 MAX_PAYLOAD = 4096
-PACKET_TYPES = b"SDEANTHCM"
+PACKET_TYPES = b"SDEANTHCMR"
+# esp_reset_reason() values, as the stick reports them in 'R'
+RESET_REASONS = {1: "power on", 2: "reset pin", 3: "software restart", 4: "CRASH (panic)",
+                 5: "CRASH (interrupt watchdog)", 6: "CRASH (task watchdog)", 7: "CRASH (watchdog)",
+                 8: "deep sleep", 9: "BROWNOUT (power dipped)"}
 STALL_SECONDS = 3.0  # a recording with no packets this long is finalized anyway
 
 CLEAR_LINES = 6  # Ctrl+U presses when clearing a prompt; each clears one line
@@ -707,6 +711,21 @@ def list_windows() -> list[tuple[str, str]]:
     return wins
 
 
+TERMINALS = ("terminal", "ptyxis", "kgx", "konsole", "xterm", "rxvt", "kitty", "alacritty",
+             "wezterm", "foot", "tilix", "terminator", "ghostty", "guake", "yakuake", "tmux")
+
+
+def is_terminal(w: str | None) -> bool:
+    """Whether window w is a terminal, going by its WM_CLASS."""
+    if not w:
+        return False
+    try:
+        r = subprocess.run(["xprop", "-id", w, "WM_CLASS"], capture_output=True, text=True, timeout=2)
+    except Exception:
+        return False
+    return any(t in r.stdout.split("=", 1)[-1].lower() for t in TERMINALS)
+
+
 def window_name(w: str | None, width: int = 40) -> str:
     try:
         r = subprocess.run(["xdotool", "getwindowname", w], capture_output=True, text=True, timeout=2)
@@ -853,8 +872,9 @@ class App:
                     if self.args.dry_run:
                         print(text, end="" if not job.final else "\n", flush=True)
                     else:
-                        if self.unsent and self.text_window != job.window:
-                            self.unsent = 0   # earlier unsent text was in another window
+                        if self.text_window != job.window:
+                            # earlier unsent text (or a Tab) was in another window
+                            self.unsent, self.tabbed = 0, False
                         with in_window(job.window):
                             type_text(text)
                         self.text_window = job.window
@@ -934,7 +954,7 @@ class App:
     def gesture(self, kind: str, tap_window: str | None = None) -> None:
         """Single tap: Enter if eve has typed unsent text, else Tab (accepts
         Claude Code's suggestion). Double tap: delete eve's unsent text, or
-        clear the whole prompt if a Tab put a suggestion there.
+        clear the whole prompt if a Tab put a suggestion there (terminals only).
 
         Enter and delete go to the window holding eve's unsent text, even if
         you've clicked somewhere else since; a fresh Tab goes to the window
@@ -943,7 +963,7 @@ class App:
         window = self.text_window if waiting else tap_window
         try:
             with in_window(None if self.args.dry_run else window):
-                self._gesture(kind)
+                self._gesture(kind, window)
             if kind == "tap" and self.tabbed:
                 self.text_window = window
         except WindowGone:
@@ -954,7 +974,7 @@ class App:
             log.exception("%s failed", kind)
             self.tell_device(b"X")
 
-    def _gesture(self, kind: str) -> None:
+    def _gesture(self, kind: str, window: str | None = None) -> None:
         if kind == "tap":
             # A Tab fills in Claude Code's suggestion, so after one there is
             # text waiting too: the next tap sends it.
@@ -967,7 +987,8 @@ class App:
                 press_key(key)
             self.unsent = 0
             self.tabbed = not send
-        elif self.tabbed:
+        elif self.tabbed and is_terminal(window):
+            # Terminals only: in a browser Ctrl+U opens the page source.
             # eve can't know how long the accepted suggestion is, so clear
             # the whole prompt the documented Claude Code way: Ctrl+E to the
             # line end, then Ctrl+U (delete to line start) repeated, which
@@ -989,8 +1010,10 @@ class App:
             else:
                 press_key("BackSpace", repeat=self.unsent)
             self.unsent = 0
+            self.tabbed = False
         else:
             log.info("double tap -> nothing to delete")
+            self.tabbed = False
 
     def _next_job(self) -> Job:
         """Next job, merged with any phrases of the same dictation already waiting.
@@ -1057,6 +1080,7 @@ class App:
                     self.port = open_port(device) if isinstance(device, str) else BlePort(device[1])
                 where = device if isinstance(device, str) else self.port.name
                 log.info("connected on %s — hold the button and talk", where)
+                self.tell_device(b"U")   # did it restart, or did only the link drop?
                 waiting_logged = False
                 self.read_loop()
             except serial.SerialException as e:
@@ -1120,6 +1144,10 @@ class App:
                         self.jobs.put(Job(-1, b"", True, kind="tap", window=active_window()))
                     elif ptype == "N":
                         self.jobs.put(Job(-1, b"", True, kind="double", window=active_window()))
+                    elif ptype == "R" and len(payload) == 5:
+                        why, up = struct.unpack("<BI", payload)
+                        log.info("stick has been up %.1fs; last start: %s", up / 1000,
+                                 RESET_REASONS.get(why, f"reason {why}"))
                     elif ptype == "M" and payload:
                         self.jobs.put(Job(-1, b"", True, kind="multi", taps=payload[0], window=active_window()))
                     elif ptype == "E" and rec is not None:

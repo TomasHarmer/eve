@@ -161,7 +161,7 @@ without this file no audio leaves your computer.
 | **Hold** the button and talk | types each phrase as you pause |
 | **Let go** | finishes and types the last phrase |
 | **Tap** | presses **Enter** to send what eve typed. With nothing waiting, presses **Tab** to accept Claude Code's suggestion, and the next tap sends it |
-| **Double-tap** | deletes the text eve typed that hasn't been sent yet. After a Tab, clears the whole prompt, suggestion included |
+| **Double-tap** | deletes the text eve typed that hasn't been sent yet. After a Tab in a terminal, clears the whole prompt, suggestion included |
 | **Triple-tap**, then tap *N* times | switches to window *N*. The triple-tap shows a notification listing your windows with their numbers |
 
 **Text goes where you started.** eve remembers the window that had focus when
@@ -184,7 +184,8 @@ a double-tap waits the same to make sure it isn't a triple.
 eve only tracks text it typed itself: if you type or edit by hand in between,
 a tap still sees "nothing waiting", and a double-tap deletes only as many
 characters as eve typed. Clearing after a Tab uses Claude Code's Ctrl+U, so it
-clears everything in the prompt.
+clears everything in the prompt. That only happens in terminal windows; in a
+browser or editor, a double-tap only ever deletes what eve typed.
 
 The button light shows what's happening:
 
